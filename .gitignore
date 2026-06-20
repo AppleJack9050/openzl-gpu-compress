@@ -1,0 +1,38 @@
+# ---- build artifacts ----
+build/
+openzl_gpu/build/
+*.o
+*.out
+*.exe
+# compiled tool binaries (rebuild via `make`)
+/bench_trained_gpu
+/probe_opt
+/nvcomp_bench
+/bench_resident
+/openzl_vs_nvcomp
+
+# ---- datasets / generated data (never commit; regenerate via the scripts) ----
+*.parquet
+*.i64
+*.f64
+*.csv
+*.zip
+*.gz
+*.gzc
+*.CHECKSUM
+mx_*.w*
+col_*
+*_cols/
+nyc/
+nyc_cols/
+
+# ---- benchmark result logs (records only; regenerate via the bench scripts) ----
+*.txt
+!requirements.txt
+
+# subdir data
+binance/*_cols/
+binance/trades_btc/
+binance/agg_eth/
+datasets/more_*
+datasets/*_cols/
