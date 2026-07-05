@@ -23,8 +23,10 @@ openzl_gpu/build/
 mx_*.w*
 col_*
 *_cols/
+*_cols*/
 nyc/
 nyc_cols/
+*.w[0-9]*
 
 # ---- benchmark result logs (records only; regenerate via the bench scripts) ----
 *.txt
@@ -35,4 +37,10 @@ binance/*_cols/
 binance/trades_btc/
 binance/agg_eth/
 datasets/more_*
+datasets/norm_*
 datasets/*_cols/
+datasets/*_cols*/
+
+# ---- python ----
+__pycache__/
+*.pyc
