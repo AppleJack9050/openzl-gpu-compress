@@ -26,9 +26,16 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <chrono>
+#include <algorithm>
+#include <cstdlib>
 
 using namespace nvcomp;
 namespace gz = gpuzl;
+
+// E2E: when set, throughput is measured END-TO-END host->host (wall-clock, incl PCIe
+// H2D+D2H), the SAME measure as the CPU baseline. Unset = device-resident kernel time.
+static bool E2E = false;
 
 #define CK(x) do{ cudaError_t e=(x); if(e!=cudaSuccess){ \
   fprintf(stderr,"CUDA %s:%d %s\n",__FILE__,__LINE__,cudaGetErrorString(e)); std::exit(1);} }while(0)
@@ -116,8 +123,28 @@ int main(int argc,char**argv){
   std::vector<uint8_t> back(n);
   std::vector<Row> rows;
 
+  // ---- end-to-end (same-measure) timing setup ----
+  E2E = std::getenv("E2E") != nullptr;
+  const size_t XCAP = 2*n + 4096;
+  uint8_t* d_xfer=nullptr; std::vector<uint8_t> hxfer;
+  if(E2E){ CK(cudaMalloc(&d_xfer,XCAP)); hxfer.resize(XCAP); }
+  // time a body in SECONDS. E2E => host wall-clock around H2D(inB)+body+D2H(outB)
+  // (PCIe included, matches the CPU baseline); else CUDA-event kernel time.
+  auto secs=[&](size_t inB,size_t outB,auto body)->double{
+    if(!E2E) return ev_best(body)/1e3;
+    inB=std::min(inB,XCAP); outB=std::min(outB,XCAP);
+    auto run=[&]{ CK(cudaMemcpyAsync(d_xfer,hxfer.data(),inB,cudaMemcpyHostToDevice,S)); body();
+                  CK(cudaMemcpyAsync(hxfer.data(),d_xfer,outB,cudaMemcpyDeviceToHost,S)); };
+    run(); CK(cudaStreamSynchronize(S));
+    double best=1e30;
+    for(int i=0;i<K;i++){ auto t0=std::chrono::steady_clock::now(); run(); CK(cudaStreamSynchronize(S));
+      double s=std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count(); if(s<best)best=s; }
+    return best;
+  };
+
   printf("GPU: %s   file: %s   %.2f MB   W=%d\n", p.name, argv[1], n/1e6, W);
-  printf("GPU-trained v4 = [transforms+dict+composed chains on GPU, decompress-aware] -> [nvCOMP], device-resident, best of %d.\n", K);
+  printf(E2E ? "GPU-trained v4 = [transforms+dict+composed chains -> nvCOMP], END-TO-END host->host (wall-clock, incl PCIe), best of %d.\n"
+             : "GPU-trained v4 = [transforms+dict+composed chains on GPU, decompress-aware] -> [nvCOMP], device-resident, best of %d.\n", K);
   printf("selection: %s (knee=%.2f)\n\n", mode.c_str(), KNEE);
 
   // bench one chain: encode() returns ptr to transformed bytes of size nT;
@@ -126,13 +153,15 @@ int main(int argc,char**argv){
                  std::function<uint8_t*()> encode,std::function<void(uint8_t*)> decode_inv){
     auto m=mk(algo); auto cc=m->configure_compression(nT);
     uint8_t* d_c; CK(cudaMalloc(&d_c,cc.max_compressed_buffer_size));
-    float ct=ev_best([&]{ uint8_t* dT=encode(); m->compress(dT,d_c,cc); });
+    { uint8_t* dT=encode(); m->compress(dT,d_c,cc); } CK(cudaStreamSynchronize(S));   // prime -> csz
     size_t csz=m->get_compressed_output_size(d_c);
+    // E2E models the real column trip: upload original n bytes, transform+compress, download csz.
+    double ct=secs(n,csz,[&]{ uint8_t* dT=encode(); m->compress(dT,d_c,cc); });
     auto dc=m->configure_decompression(d_c);
-    float dt=ev_best([&]{ m->decompress(dBig,d_c,dc); decode_inv(dBig); });
+    double dt=secs(csz,n,[&]{ m->decompress(dBig,d_c,dc); decode_inv(dBig); });
     bool ok=(dc.decomp_data_size==nT);
     if(ok){ CK(cudaMemcpy(back.data(),dOut,n,cudaMemcpyDeviceToHost)); ok=std::memcmp(back.data(),host.data(),n)==0; }
-    rows.push_back({chain,algo,(double)n/csz,GB/(ct/1e3),GB/(dt/1e3),ok});
+    rows.push_back({chain,algo,(double)n/csz,GB/ct,GB/dt,ok});
     CK(cudaFree(d_c));
   };
 

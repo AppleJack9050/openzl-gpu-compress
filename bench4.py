@@ -146,8 +146,10 @@ def run(pattern, knee='0.90'):
 
 def print_table(pattern, res):
     print(f"\nDataset: {pattern}")
+    gpu_clock = ("END-TO-END host->host wall-clock, incl PCIe (same measure as CPU)"
+                 if os.environ.get('E2E') else "device-resident, CUDA-event timed (excl PCIe)")
     print(f"{res['ncols']} columns, {res['tot']/1e6:.1f} MB raw uncompressed.  "
-          f"CPU = cramjam {NTHR}-core (wall-clock); GPU = device-resident, CUDA-event timed (excl PCIe).")
+          f"CPU = cramjam {NTHR}-core (wall-clock); GPU = {gpu_clock}.")
     hdr = f"{'engine':24s} | {'ratio':>7s} | {'comp MB/s':>9s} | {'decomp MB/s':>11s} | {'compressed':>10s}"
     print('\n' + hdr); print('-'*len(hdr))
     for e in ENGINES:
